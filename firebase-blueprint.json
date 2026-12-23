@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "Studio": {
+      "title": "Studio",
+      "description": "Profil studio konsultan arsitek yang terisolasi per akun pemilik (studioId = auth.uid).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 240 },
+        "city": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "npwp": { "type": "string", "maxLength": 40 },
+        "bankName": { "type": "string", "maxLength": 60 },
+        "bankAccount": { "type": "string", "maxLength": 60 },
+        "bankHolder": { "type": "string", "maxLength": 120 },
+        "principalArchitect": { "type": "string", "maxLength": 120 },
+        "skaNumber": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "email", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Proyek arsitektur milik satu studio konsultan.",
+      "type": "object",
+      "properties": {
+        "studioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "accessPin": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[0-9A-Za-z]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientPhone": { "type": "string", "maxLength": 40 },
+        "clientEmail": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 180 },
+        "landAreaM2": { "type": "number" },
+        "buildingAreaM2": { "type": "number" },
+        "floors": { "type": "number" },
+        "designFeeTotal": { "type": "number" },
+        "constructionBudgetEstimate": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "targetCompletionDate": { "type": "string", "maxLength": 32 },
+        "heroImage": { "type": "string", "maxLength": 300 },
+        "contractorName": { "type": "string", "maxLength": 120 },
+        "mandorName": { "type": "string", "maxLength": 120 },
+        "activePhaseKey": { "type": "string", "enum": ["concept", "schematic", "dd", "ded", "tender", "pengawasan"] },
+        "shareToken": { "type": "string", "maxLength": 100 },
+        "architectSummary": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studioId", "code", "accessPin", "name", "clientName", "designFeeTotal", "activePhaseKey", "createdAt", "updatedAt"]
+    },
+    "RabItem": {
+      "title": "RabItem",
+      "description": "Item pekerjaan pada tabel RAB / BoQ yang terisolasi berdasarkan studioId dan projectId.",
+      "type": "object",
+      "properties": {
+        "studioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "specNote": { "type": "string", "maxLength": 240 },
+        "volume": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "unitPrice": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studioId", "projectId", "category", "description", "volume", "unit", "unitPrice", "createdAt", "updatedAt"]
+    },
+    "Termin": {
+      "title": "Termin",
+      "description": "Jadwal termin pembayaran (milestone billing) jasa desain.",
+      "type": "object",
+      "properties": {
+        "studioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invoiceNumber": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "percentage": { "type": "number" },
+        "phaseTrigger": { "type": "string", "maxLength": 160 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "paidDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["lunas", "menunggu", "jatuh_tempo"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studioId", "projectId", "invoiceNumber", "label", "percentage", "status", "createdAt", "updatedAt"]
+    },
+    "SiteVisit": {
+      "title": "SiteVisit",
+      "description": "Catatan kunjungan lapangan (tanpa blob foto besar; foto tetap di IndexedDB lokal).",
+      "type": "object",
+      "properties": {
+        "studioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitNumber": { "type": "number" },
+        "visitDate": { "type": "string", "maxLength": 32 },
+        "weather": { "type": "string", "enum": ["Cerah", "Berawan", "Hujan Ringan", "Hujan Deras"] },
+        "inspectorName": { "type": "string", "maxLength": 120 },
+        "contractorPresent": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "constructionProgressPct": { "type": "number" },
+        "defectCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studioId", "projectId", "visitNumber", "visitDate", "weather", "summary", "constructionProgressPct", "createdAt", "updatedAt"]
+    },
+    "ClientPortalSnapshot": {
+      "title": "ClientPortalSnapshot",
+      "description": "Snapshot publik-terbatas untuk akses PIN Klien (get only, tanpa list, tanpa PII sensitif studio).",
+      "type": "object",
+      "properties": {
+        "studioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectCode": { "type": "string", "maxLength": 40 },
+        "projectName": { "type": "string", "maxLength": 140 },
+        "studioName": { "type": "string", "maxLength": 120 },
+        "studioCity": { "type": "string", "maxLength": 100 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 180 },
+        "landAreaM2": { "type": "number" },
+        "buildingAreaM2": { "type": "number" },
+        "floors": { "type": "number" },
+        "heroImage": { "type": "string", "maxLength": 300 },
+        "architectSummary": { "type": "string", "maxLength": 1000 },
+        "activePhaseKey": { "type": "string", "enum": ["concept", "schematic", "dd", "ded", "tender", "pengawasan"] },
+        "completedPhasesCount": { "type": "number" },
+        "constructionProgressPct": { "type": "number" },
+        "phases": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studioId", "projectId", "projectCode", "projectName", "studioName", "activePhaseKey", "updatedAt"]
+    },
+    "ClientAction": {
+      "title": "ClientAction",
+      "description": "Aksi klien (Approve Tahap / Ajukan Revisi) dari halaman akses PIN Klien.",
+      "type": "object",
+      "properties": {
+        "portalKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phaseKey": { "type": "string", "enum": ["concept", "schematic", "dd", "ded", "tender", "pengawasan"] },
+        "actionType": { "type": "string", "enum": ["approve", "revision"] },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["portalKey", "phaseKey", "actionType", "requesterName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/studios/{studioId}": {
+      "schema": { "$ref": "#/entities/Studio" },
+      "description": "Profil dan identitas kop studio konsultan arsitek."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Proyek-proyek arsitektur milik masing-masing studioId."
+    },
+    "/rab_items/{itemId}": {
+      "schema": { "$ref": "#/entities/RabItem" },
+      "description": "Item RAB / BoQ per proyek, terisolasi per studioId."
+    },
+    "/termins/{terminId}": {
+      "schema": { "$ref": "#/entities/Termin" },
+      "description": "Termin pembayaran / milestone billing per proyek, terisolasi per studioId."
+    },
+    "/site_visits/{visitId}": {
+      "schema": { "$ref": "#/entities/SiteVisit" },
+      "description": "Log kunjungan lapangan per proyek, terisolasi per studioId."
+    },
+    "/client_portals/{portalKey}": {
+      "schema": { "$ref": "#/entities/ClientPortalSnapshot" },
+      "description": "Snapshot baca-saja untuk klien yang memasukkan Kode Proyek + PIN."
+    },
+    "/client_portals/{portalKey}/client_actions/{actionId}": {
+      "schema": { "$ref": "#/entities/ClientAction" },
+      "description": "Permintaan approve atau revisi yang dikirim klien melalui portal PIN."
+    }
+  }
+}

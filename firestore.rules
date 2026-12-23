@@ -1,0 +1,403 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOwnedProject(projectId) {
+      return exists(/databases/$(database)/documents/projects/$(projectId))
+        && get(/databases/$(database)/documents/projects/$(projectId)).data.studioId == request.auth.uid;
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidStudio(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'tagline', 'address', 'city', 'phone', 'email',
+          'npwp', 'bankName', 'bankAccount', 'bankHolder', 'principalArchitect',
+          'skaNumber', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && isValidOptionalString(data, 'tagline', 160)
+        && isValidOptionalString(data, 'address', 240)
+        && isValidOptionalString(data, 'city', 100)
+        && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalString(data, 'npwp', 40)
+        && isValidOptionalString(data, 'bankName', 60)
+        && isValidOptionalString(data, 'bankAccount', 60)
+        && isValidOptionalString(data, 'bankHolder', 120)
+        && isValidOptionalString(data, 'principalArchitect', 120)
+        && isValidOptionalString(data, 'skaNumber', 80)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'studioId', 'code', 'accessPin', 'name', 'clientName',
+          'designFeeTotal', 'activePhaseKey', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studioId', 'code', 'accessPin', 'name', 'clientName', 'clientPhone',
+          'clientEmail', 'location', 'landAreaM2', 'buildingAreaM2', 'floors',
+          'designFeeTotal', 'constructionBudgetEstimate', 'startDate',
+          'targetCompletionDate', 'heroImage', 'contractorName', 'mandorName',
+          'activePhaseKey', 'shareToken', 'architectSummary', 'createdAt', 'updatedAt'
+        ])
+        && data.studioId is string && isValidId(data.studioId)
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 40 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.accessPin is string && data.accessPin.size() >= 4 && data.accessPin.size() <= 12 && data.accessPin.matches('^[0-9A-Za-z]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120
+        && data.designFeeTotal is number && data.designFeeTotal >= 0
+        && data.activePhaseKey in ['concept', 'schematic', 'dd', 'ded', 'tender', 'pengawasan']
+        && isValidOptionalString(data, 'clientPhone', 40)
+        && isValidOptionalString(data, 'clientEmail', 120)
+        && isValidOptionalString(data, 'location', 180)
+        && isValidOptionalString(data, 'startDate', 32)
+        && isValidOptionalString(data, 'targetCompletionDate', 32)
+        && isValidOptionalString(data, 'heroImage', 300)
+        && isValidOptionalString(data, 'contractorName', 120)
+        && isValidOptionalString(data, 'mandorName', 120)
+        && isValidOptionalString(data, 'shareToken', 100)
+        && isValidOptionalString(data, 'architectSummary', 1000)
+        && (!('landAreaM2' in data) || (data.landAreaM2 is number && data.landAreaM2 >= 0))
+        && (!('buildingAreaM2' in data) || (data.buildingAreaM2 is number && data.buildingAreaM2 >= 0))
+        && (!('floors' in data) || (data.floors is number && data.floors >= 1))
+        && (!('constructionBudgetEstimate' in data) || (data.constructionBudgetEstimate is number && data.constructionBudgetEstimate >= 0))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRabItem(data) {
+      return data.keys().hasAll([
+          'studioId', 'projectId', 'category', 'description',
+          'volume', 'unit', 'unitPrice', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studioId', 'projectId', 'category', 'description', 'specNote',
+          'volume', 'unit', 'unitPrice', 'createdAt', 'updatedAt'
+        ])
+        && data.studioId is string && isValidId(data.studioId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 240
+        && isValidOptionalString(data, 'specNote', 240)
+        && data.volume is number && data.volume >= 0
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24
+        && data.unitPrice is number && data.unitPrice >= 0
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTermin(data) {
+      return data.keys().hasAll([
+          'studioId', 'projectId', 'invoiceNumber', 'label',
+          'percentage', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studioId', 'projectId', 'invoiceNumber', 'label', 'percentage',
+          'phaseTrigger', 'dueDate', 'paidDate', 'status', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.studioId is string && isValidId(data.studioId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 60
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && data.status in ['lunas', 'menunggu', 'jatuh_tempo']
+        && isValidOptionalString(data, 'phaseTrigger', 160)
+        && isValidOptionalString(data, 'dueDate', 32)
+        && isValidOptionalString(data, 'paidDate', 32)
+        && isValidOptionalString(data, 'notes', 400)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSiteVisit(data) {
+      return data.keys().hasAll([
+          'studioId', 'projectId', 'visitNumber', 'visitDate',
+          'weather', 'summary', 'constructionProgressPct', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studioId', 'projectId', 'visitNumber', 'visitDate', 'weather',
+          'inspectorName', 'contractorPresent', 'summary',
+          'constructionProgressPct', 'defectCount', 'createdAt', 'updatedAt'
+        ])
+        && data.studioId is string && isValidId(data.studioId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.visitNumber is number && data.visitNumber >= 1
+        && data.visitDate is string && data.visitDate.size() >= 1 && data.visitDate.size() <= 32
+        && data.weather in ['Cerah', 'Berawan', 'Hujan Ringan', 'Hujan Deras']
+        && data.summary is string && data.summary.size() <= 1500
+        && data.constructionProgressPct is number && data.constructionProgressPct >= 0 && data.constructionProgressPct <= 100
+        && isValidOptionalString(data, 'inspectorName', 120)
+        && isValidOptionalString(data, 'contractorPresent', 120)
+        && (!('defectCount' in data) || (data.defectCount is number && data.defectCount >= 0))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClientPortal(data) {
+      return data.keys().hasAll([
+          'studioId', 'projectId', 'projectCode', 'projectName',
+          'studioName', 'activePhaseKey', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'studioId', 'projectId', 'projectCode', 'projectName', 'studioName',
+          'studioCity', 'clientName', 'location', 'landAreaM2', 'buildingAreaM2',
+          'floors', 'heroImage', 'architectSummary', 'activePhaseKey',
+          'completedPhasesCount', 'constructionProgressPct', 'phases', 'updatedAt'
+        ])
+        && data.studioId is string && isValidId(data.studioId)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.projectCode is string && data.projectCode.size() >= 3 && data.projectCode.size() <= 40
+        && data.projectName is string && data.projectName.size() >= 1 && data.projectName.size() <= 140
+        && data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 120
+        && data.activePhaseKey in ['concept', 'schematic', 'dd', 'ded', 'tender', 'pengawasan']
+        && isValidOptionalString(data, 'studioCity', 100)
+        && isValidOptionalString(data, 'clientName', 120)
+        && isValidOptionalString(data, 'location', 180)
+        && isValidOptionalString(data, 'heroImage', 300)
+        && isValidOptionalString(data, 'architectSummary', 1000)
+        && (!('landAreaM2' in data) || (data.landAreaM2 is number && data.landAreaM2 >= 0))
+        && (!('buildingAreaM2' in data) || (data.buildingAreaM2 is number && data.buildingAreaM2 >= 0))
+        && (!('floors' in data) || (data.floors is number && data.floors >= 1))
+        && (!('completedPhasesCount' in data) || (data.completedPhasesCount is number && data.completedPhasesCount >= 0 && data.completedPhasesCount <= 6))
+        && (!('constructionProgressPct' in data) || (data.constructionProgressPct is number && data.constructionProgressPct >= 0 && data.constructionProgressPct <= 100))
+        && (!('phases' in data) || (data.phases is list && data.phases.size() <= 6 && (data.phases.size() == 0 || data.phases[0] is map)))
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClientAction(data) {
+      return data.keys().hasAll([
+          'portalKey', 'phaseKey', 'actionType', 'requesterName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'portalKey', 'phaseKey', 'actionType', 'requesterName',
+          'title', 'description', 'createdAt'
+        ])
+        && data.portalKey is string && isValidId(data.portalKey)
+        && data.phaseKey in ['concept', 'schematic', 'dd', 'ded', 'tender', 'pengawasan']
+        && data.actionType in ['approve', 'revision']
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
+        && isValidOptionalString(data, 'title', 160)
+        && isValidOptionalString(data, 'description', 800)
+        && isValidTimestamp(data.createdAt);
+    }
+
+    // ---- 1. studios/{studioId} (PII strictly isolated to owner) ----
+    match /studios/{studioId} {
+      allow get: if isSignedIn() && isValidId(studioId) && studioId == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(studioId)
+        && isValidStudio(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && studioId == request.auth.uid
+        && incoming().ownerId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(studioId)
+        && isValidStudio(incoming())
+        && studioId == request.auth.uid
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'tagline', 'address', 'city', 'phone', 'email',
+          'npwp', 'bankName', 'bankAccount', 'bankHolder',
+          'principalArchitect', 'skaNumber', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // ---- 2. projects/{projectId} ----
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && existing().studioId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.studioId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().studioId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && existing().studioId == request.auth.uid
+        && incoming().studioId == existing().studioId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accessPin', 'name', 'clientName', 'clientPhone', 'clientEmail',
+          'location', 'landAreaM2', 'buildingAreaM2', 'floors',
+          'designFeeTotal', 'constructionBudgetEstimate', 'startDate',
+          'targetCompletionDate', 'heroImage', 'contractorName', 'mandorName',
+          'activePhaseKey', 'shareToken', 'architectSummary', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().studioId == request.auth.uid;
+    }
+
+    // ---- 3. rab_items/{itemId} ----
+    match /rab_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && existing().studioId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.studioId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidRabItem(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().studioId == request.auth.uid
+        && isOwnedProject(incoming().projectId);
+      allow update: if isVerifiedUser()
+        && isValidId(itemId)
+        && isValidRabItem(incoming())
+        && existing().studioId == request.auth.uid
+        && incoming().studioId == existing().studioId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'description', 'specNote', 'volume', 'unit', 'unitPrice', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(itemId)
+        && existing().studioId == request.auth.uid;
+    }
+
+    // ---- 4. termins/{terminId} ----
+    match /termins/{terminId} {
+      allow get: if isSignedIn() && isValidId(terminId) && existing().studioId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.studioId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(terminId)
+        && isValidTermin(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().studioId == request.auth.uid
+        && isOwnedProject(incoming().projectId);
+      allow update: if isVerifiedUser()
+        && isValidId(terminId)
+        && isValidTermin(incoming())
+        && existing().studioId == request.auth.uid
+        && incoming().studioId == existing().studioId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'percentage', 'phaseTrigger', 'dueDate', 'paidDate', 'status', 'notes', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(terminId)
+        && existing().studioId == request.auth.uid;
+    }
+
+    // ---- 5. site_visits/{visitId} ----
+    match /site_visits/{visitId} {
+      allow get: if isSignedIn() && isValidId(visitId) && existing().studioId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.studioId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(visitId)
+        && isValidSiteVisit(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().studioId == request.auth.uid
+        && isOwnedProject(incoming().projectId);
+      allow update: if isVerifiedUser()
+        && isValidId(visitId)
+        && isValidSiteVisit(incoming())
+        && existing().studioId == request.auth.uid
+        && incoming().studioId == existing().studioId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'visitDate', 'weather', 'inspectorName', 'contractorPresent',
+          'summary', 'constructionProgressPct', 'defectCount', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(visitId)
+        && existing().studioId == request.auth.uid;
+    }
+
+    // ---- 6. client_portals/{portalKey} (Exact-key GET only, NO list enumeration) ----
+    match /client_portals/{portalKey} {
+      allow get: if isValidId(portalKey);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(portalKey)
+        && isValidClientPortal(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().studioId == request.auth.uid
+        && isOwnedProject(incoming().projectId);
+      allow update: if isVerifiedUser()
+        && isValidId(portalKey)
+        && isValidClientPortal(incoming())
+        && existing().studioId == request.auth.uid
+        && incoming().studioId == existing().studioId
+        && incoming().projectId == existing().projectId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'projectName', 'studioName', 'studioCity', 'clientName', 'location',
+          'landAreaM2', 'buildingAreaM2', 'floors', 'heroImage',
+          'architectSummary', 'activePhaseKey', 'completedPhasesCount',
+          'constructionProgressPct', 'phases', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(portalKey)
+        && existing().studioId == request.auth.uid;
+
+      // Client PIN visitors can submit approve/revision action entries only
+      match /client_actions/{actionId} {
+        allow get, list: if isSignedIn()
+          && exists(/databases/$(database)/documents/client_portals/$(portalKey))
+          && get(/databases/$(database)/documents/client_portals/$(portalKey)).data.studioId == request.auth.uid;
+        allow create: if isValidId(portalKey)
+          && isValidId(actionId)
+          && isValidClientAction(incoming())
+          && incoming().portalKey == portalKey
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/client_portals/$(portalKey));
+        allow update, delete: if false;
+      }
+    }
+  }
+}

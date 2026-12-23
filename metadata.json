@@ -1,0 +1,6 @@
+{
+  "name": "Plinto",
+  "description": "Aplikasi PWA untuk konsultan arsitek dan studio desain di Indonesia: Client Portal & pelacakan revisi, kalkulasi RAB & termin pembayaran dengan cetak PDF, serta laporan inspeksi site visit offline-first dengan kompresi foto otomatis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
