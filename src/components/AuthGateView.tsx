@@ -4,6 +4,7 @@ import {
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
 import { ArrowRight, KeyRound, Mail, UserCheck, WifiOff, X } from 'lucide-react';
@@ -59,8 +60,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       const code = (err as { code?: string }).code ?? '';
       if (code === 'auth/popup-closed-by-user') {
         setErrorMsg('Jendela login Google ditutup sebelum selesai.');
+      } else if (code === 'auth/popup-blocked') {
+        await signInWithRedirect(auth, googleProvider);
+      } else if (code === 'auth/unauthorized-domain') {
+        setErrorMsg('Domain ini belum diizinkan di Firebase Console (auth/unauthorized-domain).');
+      } else if (code === 'auth/operation-not-allowed') {
+        setErrorMsg('Login Google belum diaktifkan di Firebase Console (auth/operation-not-allowed).');
       } else {
-        setErrorMsg('Gagal masuk dengan Google. Periksa izin domain di Firebase Console.');
+        setErrorMsg(
+          code
+            ? `Gagal masuk dengan Google (${code}).`
+            : 'Gagal masuk dengan Google. Periksa konfigurasi Firebase Console.'
+        );
       }
     } finally {
       setLoading(false);
