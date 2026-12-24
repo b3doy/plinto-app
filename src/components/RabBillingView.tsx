@@ -37,6 +37,8 @@ interface RabBillingViewProps {
   onUpdateRabItem: (id: string, patch: Partial<RABItem>) => Promise<void>;
   onDeleteRabItem: (id: string) => Promise<void>;
   onUpdateMilestoneStatus: (milestone: PaymentMilestone, status: PaymentStatus) => Promise<void>;
+  onLoadRabTemplate?: () => Promise<void>;
+  onLoadTerminTemplate?: () => Promise<void>;
   onPrintRab: () => void;
   onPrintInvoice: (milestone: PaymentMilestone) => void;
 }
@@ -50,6 +52,8 @@ export const RabBillingView: React.FC<RabBillingViewProps> = ({
   onUpdateRabItem,
   onDeleteRabItem,
   onUpdateMilestoneStatus,
+  onLoadRabTemplate,
+  onLoadTerminTemplate,
   onPrintRab,
   onPrintInvoice,
 }) => {
@@ -273,6 +277,40 @@ export const RabBillingView: React.FC<RabBillingViewProps> = ({
       {/* TAB 1: RAB TABLE */}
       {activeTab === 'rab' && (
         <section className="rounded-xl border border-[#E3E6E9] bg-white overflow-hidden">
+          {filteredItems.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <p className="text-sm font-semibold text-[#14171A]">
+                {rabItems.length === 0
+                  ? 'Belum ada item pekerjaan pada RAB proyek ini'
+                  : 'Tidak ada item pada kategori yang dipilih'}
+              </p>
+              <p className="mt-1 text-xs text-[#5A626A] max-w-md mx-auto">
+                Tambahkan item pekerjaan secara manual atau muat struktur kategori RAB standar agar bisa langsung diedit.
+              </p>
+              {!clientViewMode && (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={openAddModal}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] rounded-lg bg-[#1B4332] px-4 text-xs font-medium text-white hover:bg-[#143225] transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Item Pertama</span>
+                  </button>
+                  {rabItems.length === 0 && onLoadRabTemplate && (
+                    <button
+                      type="button"
+                      onClick={onLoadRabTemplate}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] rounded-lg border border-[#E3E6E9] bg-white px-4 text-xs font-medium text-[#14171A] hover:bg-[#F6F7F8] transition-colors"
+                    >
+                      <span>Muat Template RAB</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[740px] text-left border-collapse">
               <thead>
@@ -412,8 +450,10 @@ export const RabBillingView: React.FC<RabBillingViewProps> = ({
           </div>
           {!clientViewMode && (
             <div className="px-4 py-3 border-t border-[#E3E6E9] text-xs text-[#5A626A]">
-              Tip: Klik langsung angka Volume atau Harga Satuan di tabel untuk menghitung ulang subtotal secara instan.
+              Tip: Klik ikon pensil untuk edit lengkap atau ubah langsung angka Volume dan Harga Satuan di tabel.
             </div>
+          )}
+          </>
           )}
         </section>
       )}
@@ -444,6 +484,26 @@ export const RabBillingView: React.FC<RabBillingViewProps> = ({
             </div>
           </div>
 
+          {milestones.length === 0 ? (
+            <div className="rounded-xl border border-[#E3E6E9] bg-white px-6 py-12 text-center">
+              <p className="text-sm font-semibold text-[#14171A]">
+                Belum ada jadwal termin pembayaran
+              </p>
+              <p className="mt-1 text-xs text-[#5A626A] max-w-md mx-auto">
+                Muat template standar termin 20% / 30% / 30% / 20% berdasarkan nilai jasa desain proyek ini.
+              </p>
+              {!clientViewMode && onLoadTerminTemplate && (
+                <button
+                  type="button"
+                  onClick={onLoadTerminTemplate}
+                  className="mt-5 inline-flex items-center gap-1.5 min-h-[40px] rounded-lg bg-[#1B4332] px-4 text-xs font-medium text-white hover:bg-[#143225] transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Muat Template Termin (20/30/30/20%)</span>
+                </button>
+              )}
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {milestones.map((m) => {
               const nominal = Math.round((project.designFeeTotal * m.percentage) / 100);
@@ -508,6 +568,7 @@ export const RabBillingView: React.FC<RabBillingViewProps> = ({
               );
             })}
           </div>
+          )}
         </section>
       )}
 

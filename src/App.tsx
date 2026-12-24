@@ -3,15 +3,29 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AuthGateView } from './components/AuthGateView';
 import { ClientPortalView } from './components/ClientPortalView';
 import { Layout, type AppModule } from './components/Layout';
 import { PrintReportModal, type PrintDocumentType } from './components/PrintReportModal';
+import { ProjectEmptyState } from './components/ProjectEmptyState';
+import {
+  ConfirmDeleteProjectModal,
+  ProjectModal,
+  type ProjectFormValues,
+} from './components/ProjectModal';
 import { RabBillingView } from './components/RabBillingView';
 import { SiteVisitView } from './components/SiteVisitView';
+import { INITIAL_PROJECT } from './data/dummyData';
+import {
+  createDemoSampleBundle,
+  createInitialSiteVisit,
+  createStandardMilestones,
+  createStandardPhases,
+  createStandardRabItems,
+} from './data/projectTemplates';
 import {
   db,
   ensureDatabaseSeeded,
@@ -22,7 +36,9 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { auth, isFirebaseConfigured, testConnection } from './lib/firebase';
 import {
   buildPortalKey,
+  deleteProjectFromCloud,
   deleteRabItemFromCloud,
+  fetchStudioProjectsFromCloud,
   publishClientPortalSnapshot,
   submitClientPortalAction,
   syncProjectToCloud,
@@ -38,11 +54,16 @@ import type {
   PaymentMilestone,
   PaymentStatus,
   PhaseKey,
+  Project,
   ProjectPhase,
   RABItem,
   RevisionEntry,
   SiteVisit,
 } from './types';
+
+function getActiveProjectStorageKey(scope: string): string {
+  return `plinto_active_project_${scope}`;
+}
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -57,7 +78,15 @@ export default function App() {
   const [printDoc, setPrintDoc] = useState<PrintDocumentType | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Multi-project state & modals
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projectModalMode, setProjectModalMode] = useState<'create' | 'edit' | null>(null);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [deletingProject, setDeletingProject] = useState<Project | null>(null);
+  const [syncedCloudUid, setSyncedCloudUid] = useState<string | null>(null);
+
   const isOnline = useOnlineStatus();
+  const activeStudioScope = firebaseUser ? firebaseUser.uid : 'demo-studio';
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -75,6 +104,9 @@ export default function App() {
     if (!isFirebaseConfigured || !auth) return;
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
+      if (!user) {
+        setSyncedCloudUid(null);
+      }
     });
     return unsub;
   }, []);
@@ -85,27 +117,165 @@ export default function App() {
     testConnection();
   }, [isOnline]);
 
+  // Restore last selected project for current studio scope
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = window.localStorage.getItem(getActiveProjectStorageKey(activeStudioScope));
+    setActiveProjectId(saved || null);
+  }, [activeStudioScope]);
+
   // Reactive IndexedDB Queries (always available offline)
   const studio = useLiveQuery(() => db.studioProfiles.get('default'), []);
-  const project = useLiveQuery(() => db.projects.toCollection().first(), []);
-  const phases = useLiveQuery(() => db.phases.orderBy('order').toArray(), []) ?? [];
-  const revisions = useLiveQuery(() => db.revisions.toArray(), []) ?? [];
-  const rabItems = useLiveQuery(() => db.rabItems.toArray(), []) ?? [];
-  const milestones = useLiveQuery(() => db.milestones.toArray(), []) ?? [];
+  const allProjects = useLiveQuery(() => db.projects.toArray(), []) ?? [];
+
+  const studioProjects = useMemo(
+    () =>
+      allProjects
+        .filter((p) => (p.studioId ?? 'demo-studio') === activeStudioScope)
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
+    [allProjects, activeStudioScope]
+  );
+
+  const existingProjectCodes = useMemo(
+    () => studioProjects.map((p) => p.code),
+    [studioProjects]
+  );
+
+  const activeProject = useMemo(() => {
+    if (studioProjects.length === 0) return null;
+    if (activeProjectId) {
+      const found = studioProjects.find((p) => p.id === activeProjectId);
+      if (found) return found;
+    }
+    return studioProjects[0];
+  }, [studioProjects, activeProjectId]);
+
+  const currentProjectId = activeProject?.id ?? null;
+
+  // Keep localStorage synced when effective active project changes
+  const selectProject = useCallback(
+    (projectId: string | null) => {
+      setActiveProjectId(projectId);
+      if (typeof window !== 'undefined') {
+        const key = getActiveProjectStorageKey(activeStudioScope);
+        if (projectId) {
+          window.localStorage.setItem(key, projectId);
+        } else {
+          window.localStorage.removeItem(key);
+        }
+      }
+    },
+    [activeStudioScope]
+  );
+
+  // Scoped reactive queries for active project
+  const phases =
+    useLiveQuery(
+      async () => {
+        if (!currentProjectId) return [];
+        const rows = await db.phases.where('projectId').equals(currentProjectId).toArray();
+        return rows.sort((a, b) => a.order - b.order);
+      },
+      [currentProjectId]
+    ) ?? [];
+
+  const revisions =
+    useLiveQuery(
+      async () => {
+        if (!currentProjectId) return [];
+        return db.revisions.where('projectId').equals(currentProjectId).toArray();
+      },
+      [currentProjectId]
+    ) ?? [];
+
+  const rabItems =
+    useLiveQuery(
+      async () => {
+        if (!currentProjectId) return [];
+        return db.rabItems.where('projectId').equals(currentProjectId).toArray();
+      },
+      [currentProjectId]
+    ) ?? [];
+
+  const milestones =
+    useLiveQuery(
+      async () => {
+        if (!currentProjectId) return [];
+        return db.milestones.where('projectId').equals(currentProjectId).toArray();
+      },
+      [currentProjectId]
+    ) ?? [];
+
   const siteVisits =
-    useLiveQuery(() => db.siteVisits.orderBy('visitNumber').reverse().toArray(), []) ?? [];
-  const defects = useLiveQuery(() => db.defects.toArray(), []) ?? [];
+    useLiveQuery(
+      async () => {
+        if (!currentProjectId) return [];
+        const rows = await db.siteVisits.where('projectId').equals(currentProjectId).toArray();
+        return rows.sort((a, b) => b.visitNumber - a.visitNumber);
+      },
+      [currentProjectId]
+    ) ?? [];
 
-  const activeVisit = siteVisits[0];
+  const defects =
+    useLiveQuery(
+      async () => {
+        if (!currentProjectId) return [];
+        return db.defects.where('projectId').equals(currentProjectId).toArray();
+      },
+      [currentProjectId]
+    ) ?? [];
 
-  // Bootstrap studio & project doc in Firestore once verified consultant signs in
+  const activeVisit = siteVisits[0] ?? null;
+
+  // Fetch studio projects from Firestore once per signed-in consultant session
+  useEffect(() => {
+    if (
+      !ready ||
+      !firebaseUser ||
+      !isOnline ||
+      !isFirebaseConfigured ||
+      syncedCloudUid === firebaseUser.uid
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const loadCloudProjects = async () => {
+      try {
+        const cloudProjects = await fetchStudioProjectsFromCloud();
+        if (cancelled) return;
+        if (cloudProjects.length > 0) {
+          await db.projects.bulkPut(cloudProjects);
+          for (const cp of cloudProjects) {
+            const phaseCount = await db.phases.where('projectId').equals(cp.id).count();
+            if (phaseCount === 0) {
+              await db.phases.bulkPut(createStandardPhases(cp.id, 3));
+            }
+          }
+        }
+      } catch {
+        // Keep Dexie usable offline or if unverified rules block reads
+      } finally {
+        if (!cancelled) {
+          setSyncedCloudUid(firebaseUser.uid);
+        }
+      }
+    };
+
+    loadCloudProjects();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, firebaseUser, isOnline, syncedCloudUid]);
+
+  // Sync studio profile & active project doc to Firestore when verified consultant has an active project
   useEffect(() => {
     if (
       !firebaseUser ||
       !firebaseUser.emailVerified ||
       !isOnline ||
       !studio ||
-      !project ||
+      !activeProject ||
       phases.length === 0
     ) {
       return;
@@ -113,19 +283,19 @@ export default function App() {
     const syncInitial = async () => {
       try {
         await syncStudioProfileToCloud(studio);
-        await syncProjectToCloud(project);
+        await syncProjectToCloud(activeProject);
         await publishClientPortalSnapshot(
-          project,
+          activeProject,
           studio,
           phases,
           activeVisit?.constructionProgressPct ?? 0
         );
       } catch {
-        // Keep local IndexedDB working silently if network/rules block initial sync
+        // Keep local IndexedDB working silently if network/rules block sync
       }
     };
     syncInitial();
-  }, [firebaseUser, isOnline, studio?.id, project?.id]);
+  }, [firebaseUser, isOnline, studio?.id, activeProject?.id]);
 
   const pendingSyncCount =
     defects.filter((d) => d.syncStatus === 'pending_sync').length +
@@ -134,21 +304,21 @@ export default function App() {
 
   const handleManualSync = useCallback(async () => {
     const synced = await syncPendingRecords();
-    if (firebaseUser?.emailVerified && studio && project) {
+    if (firebaseUser?.emailVerified && studio && activeProject) {
       try {
         await syncStudioProfileToCloud(studio);
-        await syncProjectToCloud(project);
+        await syncProjectToCloud(activeProject);
         for (const item of rabItems) {
-          await syncRabItemToCloud(item, project.id);
+          await syncRabItemToCloud(item, activeProject.id);
         }
         for (const m of milestones) {
-          await syncTerminToCloud(m, project.id);
+          await syncTerminToCloud(m, activeProject.id);
         }
         if (activeVisit) {
-          await syncSiteVisitToCloud(activeVisit, project.id, defects.length);
+          await syncSiteVisitToCloud(activeVisit, activeProject.id, defects.length);
         }
         await publishClientPortalSnapshot(
-          project,
+          activeProject,
           studio,
           phases,
           activeVisit?.constructionProgressPct ?? 0
@@ -163,7 +333,17 @@ export default function App() {
     } else if (firebaseUser?.emailVerified) {
       showToast('Data studio tersinkronisasi dengan Firestore.');
     }
-  }, [firebaseUser, studio, project, rabItems, milestones, activeVisit, defects.length, phases, showToast]);
+  }, [
+    firebaseUser,
+    studio,
+    activeProject,
+    rabItems,
+    milestones,
+    activeVisit,
+    defects.length,
+    phases,
+    showToast,
+  ]);
 
   // Auto-sync when connectivity returns
   useEffect(() => {
@@ -171,6 +351,226 @@ export default function App() {
       handleManualSync();
     }
   }, [ready, isOnline, pendingSyncCount, handleManualSync]);
+
+  // Multi-project CRUD handlers
+  const handleOpenCreateProject = () => {
+    setEditingProject(null);
+    setProjectModalMode('create');
+  };
+
+  const handleOpenEditProject = (proj: Project) => {
+    setEditingProject(proj);
+    setProjectModalMode('edit');
+  };
+
+  const handleCreateProject = async (values: ProjectFormValues) => {
+    const id = `proj-${Date.now()}`;
+    const today = new Date().toISOString().split('T')[0];
+    const targetDate = new Date();
+    targetDate.setMonth(targetDate.getMonth() + 8);
+
+    const newRabItems = values.loadStandardTemplate ? createStandardRabItems(id) : [];
+    const newMilestones = values.loadStandardTemplate
+      ? createStandardMilestones(id, values.code)
+      : [];
+    const constructionEstimate = newRabItems.reduce(
+      (sum, item) => sum + item.volume * item.unitPrice,
+      0
+    );
+
+    const newProject: Project = {
+      id,
+      studioId: activeStudioScope,
+      code: values.code,
+      accessPin: values.accessPin,
+      name: values.name,
+      clientName: values.clientName,
+      clientPhone: '',
+      clientEmail: '',
+      location: values.location,
+      landAreaM2: Math.round(values.buildingAreaM2 * 0.8),
+      buildingAreaM2: values.buildingAreaM2,
+      floors: 2,
+      designFeeTotal: values.designFeeTotal,
+      constructionBudgetEstimate: constructionEstimate,
+      startDate: today,
+      targetCompletionDate: targetDate.toISOString().split('T')[0],
+      heroImage: '/src/assets/images/hero_rumah_menteng_1798000407406.jpg',
+      contractorName: '',
+      mandorName: '',
+      activePhaseKey: 'concept',
+      shareToken: `${values.code.toLowerCase()}-${values.accessPin.slice(-3)}`,
+      architectSummary: `Proyek baru di ${values.location} seluas ${values.buildingAreaM2} m² untuk ${values.clientName}.`,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const newPhases = createStandardPhases(id, values.revisionLimit);
+
+    await db.transaction(
+      'rw',
+      [db.projects, db.phases, db.rabItems, db.milestones],
+      async () => {
+        await db.projects.put(newProject);
+        await db.phases.bulkPut(newPhases);
+        if (newRabItems.length > 0) {
+          await db.rabItems.bulkPut(newRabItems);
+        }
+        if (newMilestones.length > 0) {
+          await db.milestones.bulkPut(newMilestones);
+        }
+      }
+    );
+
+    selectProject(id);
+    setActiveModule('portal');
+
+    if (firebaseUser?.emailVerified && isOnline && studio) {
+      try {
+        await syncProjectToCloud(newProject);
+        for (const item of newRabItems) {
+          await syncRabItemToCloud(item, id);
+        }
+        for (const m of newMilestones) {
+          await syncTerminToCloud(m, id);
+        }
+        await publishClientPortalSnapshot(newProject, studio, newPhases, 0);
+      } catch {
+        // Local IndexedDB write succeeded; will sync when possible
+      }
+    }
+
+    showToast(`Proyek ${newProject.code} dibuat. PIN Klien: ${values.accessPin}`);
+  };
+
+  const handleEditProject = async (values: ProjectFormValues) => {
+    if (!editingProject) return;
+    const updatedProject: Project = {
+      ...editingProject,
+      name: values.name,
+      clientName: values.clientName,
+      location: values.location,
+      buildingAreaM2: values.buildingAreaM2,
+      designFeeTotal: values.designFeeTotal,
+      code: values.code,
+      accessPin: values.accessPin,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.projects.put(updatedProject);
+
+    if (firebaseUser?.emailVerified && isOnline && studio) {
+      try {
+        await syncProjectToCloud(updatedProject);
+        const projPhases = await db.phases.where('projectId').equals(updatedProject.id).toArray();
+        const projVisits = await db.siteVisits.where('projectId').equals(updatedProject.id).toArray();
+        const latestPct =
+          projVisits.sort((a, b) => b.visitNumber - a.visitNumber)[0]?.constructionProgressPct ?? 0;
+        await publishClientPortalSnapshot(
+          updatedProject,
+          studio,
+          projPhases.length > 0 ? projPhases : createStandardPhases(updatedProject.id, values.revisionLimit),
+          latestPct
+        );
+      } catch {
+        // Local Dexie update succeeded
+      }
+    }
+
+    showToast(`Info proyek ${updatedProject.name} diperbarui.`);
+  };
+
+  const handleConfirmDeleteProject = async (proj: Project) => {
+    await db.transaction(
+      'rw',
+      [
+        db.projects,
+        db.phases,
+        db.revisions,
+        db.rabItems,
+        db.milestones,
+        db.siteVisits,
+        db.defects,
+      ],
+      async () => {
+        await db.projects.delete(proj.id);
+        await db.phases.where('projectId').equals(proj.id).delete();
+        await db.revisions.where('projectId').equals(proj.id).delete();
+        await db.rabItems.where('projectId').equals(proj.id).delete();
+        await db.milestones.where('projectId').equals(proj.id).delete();
+        await db.siteVisits.where('projectId').equals(proj.id).delete();
+        await db.defects.where('projectId').equals(proj.id).delete();
+      }
+    );
+
+    if (firebaseUser?.emailVerified && isOnline) {
+      try {
+        const portalKey = buildPortalKey(proj.code, proj.accessPin ?? '482910');
+        await deleteProjectFromCloud(proj.id, portalKey);
+      } catch {
+        // Local Dexie deletion succeeded
+      }
+    }
+
+    const remaining = studioProjects.filter((p) => p.id !== proj.id);
+    if (activeProject?.id === proj.id) {
+      selectProject(remaining[0]?.id ?? null);
+    }
+
+    setDeletingProject(null);
+    setProjectModalMode(null);
+    setEditingProject(null);
+    showToast(`Proyek ${proj.name} dihapus.`);
+  };
+
+  const handleLoadSampleProject = async () => {
+    const bundle = createDemoSampleBundle(activeStudioScope, existingProjectCodes);
+    await db.transaction(
+      'rw',
+      [
+        db.projects,
+        db.phases,
+        db.revisions,
+        db.rabItems,
+        db.milestones,
+        db.siteVisits,
+        db.defects,
+      ],
+      async () => {
+        await db.projects.put(bundle.project);
+        await db.phases.bulkPut(bundle.phases);
+        await db.revisions.bulkPut(bundle.revisions);
+        await db.rabItems.bulkPut(bundle.rabItems);
+        await db.milestones.bulkPut(bundle.milestones);
+        await db.siteVisits.bulkPut(bundle.siteVisits);
+        await db.defects.bulkPut(bundle.defects);
+      }
+    );
+
+    selectProject(bundle.project.id);
+    setActiveModule('portal');
+
+    if (firebaseUser?.emailVerified && isOnline && studio) {
+      try {
+        await syncProjectToCloud(bundle.project);
+        for (const item of bundle.rabItems) {
+          await syncRabItemToCloud(item, bundle.project.id);
+        }
+        for (const m of bundle.milestones) {
+          await syncTerminToCloud(m, bundle.project.id);
+        }
+        await publishClientPortalSnapshot(
+          bundle.project,
+          studio,
+          bundle.phases,
+          bundle.siteVisits[0]?.constructionProgressPct ?? 0
+        );
+      } catch {
+        // Local Dexie seed succeeded
+      }
+    }
+
+    showToast(`Proyek contoh ${bundle.project.code} berhasil dimuat.`);
+  };
 
   // Module 1 handlers
   const handleApprovePhase = async (phase: ProjectPhase, approverName: string) => {
@@ -181,8 +581,8 @@ export default function App() {
       approvedBy: approverName,
     });
 
-    if (clientViewMode && isFirebaseConfigured && project) {
-      const portalKey = buildPortalKey(project.code, project.accessPin ?? '482910');
+    if (clientViewMode && isFirebaseConfigured && activeProject) {
+      const portalKey = buildPortalKey(activeProject.code, activeProject.accessPin ?? '482910');
       try {
         await submitClientPortalAction({
           portalKey,
@@ -193,13 +593,15 @@ export default function App() {
       } catch {
         // Already persisted locally
       }
-    } else if (firebaseUser?.emailVerified && isOnline && project && studio) {
+    } else if (firebaseUser?.emailVerified && isOnline && activeProject && studio) {
       try {
         const nextPhases = phases.map((p) =>
-          p.id === phase.id ? { ...p, status: 'approved' as const, approvedAt: today, approvedBy: approverName } : p
+          p.id === phase.id
+            ? { ...p, status: 'approved' as const, approvedAt: today, approvedBy: approverName }
+            : p
         );
         await publishClientPortalSnapshot(
-          project,
+          activeProject,
           studio,
           nextPhases,
           activeVisit?.constructionProgressPct ?? 0
@@ -219,12 +621,12 @@ export default function App() {
     requestedBy: 'klien' | 'studio';
     requesterName: string;
   }) => {
-    if (!project) return;
+    if (!activeProject) return;
     const existing = revisions.filter((r) => r.phaseKey === payload.phaseKey);
     const nextNum = existing.length + 1;
     const newRev: RevisionEntry = {
       id: `rev-${Date.now()}`,
-      projectId: project.id,
+      projectId: activeProject.id,
       phaseKey: payload.phaseKey,
       revisionNumber: nextNum,
       title: payload.title,
@@ -242,7 +644,7 @@ export default function App() {
     }
 
     if (clientViewMode && isFirebaseConfigured) {
-      const portalKey = buildPortalKey(project.code, project.accessPin ?? '482910');
+      const portalKey = buildPortalKey(activeProject.code, activeProject.accessPin ?? '482910');
       try {
         await submitClientPortalAction({
           portalKey,
@@ -281,17 +683,17 @@ export default function App() {
   const handleAddRabItem = async (
     item: Omit<RABItem, 'id' | 'projectId' | 'updatedAt'>
   ) => {
-    if (!project) return;
+    if (!activeProject) return;
     const newItem: RABItem = {
       ...item,
       id: `rab-${Date.now()}`,
-      projectId: project.id,
+      projectId: activeProject.id,
       updatedAt: new Date().toISOString().split('T')[0],
     };
     await db.rabItems.put(newItem);
     if (firebaseUser?.emailVerified && isOnline) {
       try {
-        await syncRabItemToCloud(newItem, project.id);
+        await syncRabItemToCloud(newItem, activeProject.id);
       } catch {
         // Local Dexie write succeeded
       }
@@ -302,11 +704,11 @@ export default function App() {
   const handleUpdateRabItem = async (id: string, patch: Partial<RABItem>) => {
     const updatedAt = new Date().toISOString().split('T')[0];
     await db.rabItems.update(id, { ...patch, updatedAt });
-    if (firebaseUser?.emailVerified && isOnline && project) {
+    if (firebaseUser?.emailVerified && isOnline && activeProject) {
       const current = await db.rabItems.get(id);
       if (current) {
         try {
-          await syncRabItemToCloud(current, project.id);
+          await syncRabItemToCloud(current, activeProject.id);
         } catch {
           // Local Dexie write succeeded
         }
@@ -326,15 +728,47 @@ export default function App() {
     showToast('Item RAB dihapus.');
   };
 
+  const handleLoadRabTemplate = async () => {
+    if (!activeProject) return;
+    const templateItems = createStandardRabItems(activeProject.id);
+    await db.rabItems.bulkPut(templateItems);
+    if (firebaseUser?.emailVerified && isOnline) {
+      for (const item of templateItems) {
+        try {
+          await syncRabItemToCloud(item, activeProject.id);
+        } catch {
+          // Local Dexie write succeeded
+        }
+      }
+    }
+    showToast('Template 6 kategori RAB berhasil dimuat.');
+  };
+
+  const handleLoadTerminTemplate = async () => {
+    if (!activeProject) return;
+    const templateTerms = createStandardMilestones(activeProject.id, activeProject.code);
+    await db.milestones.bulkPut(templateTerms);
+    if (firebaseUser?.emailVerified && isOnline) {
+      for (const m of templateTerms) {
+        try {
+          await syncTerminToCloud(m, activeProject.id);
+        } catch {
+          // Local Dexie write succeeded
+        }
+      }
+    }
+    showToast('Template termin 20/30/30/20% berhasil dimuat.');
+  };
+
   const handleUpdateMilestoneStatus = async (
     milestone: PaymentMilestone,
     status: PaymentStatus
   ) => {
     const paidDate = status === 'lunas' ? new Date().toISOString().split('T')[0] : undefined;
     await db.milestones.update(milestone.id, { status, paidDate });
-    if (firebaseUser?.emailVerified && isOnline && project) {
+    if (firebaseUser?.emailVerified && isOnline && activeProject) {
       try {
-        await syncTerminToCloud({ ...milestone, status, paidDate }, project.id);
+        await syncTerminToCloud({ ...milestone, status, paidDate }, activeProject.id);
       } catch {
         // Local Dexie update succeeded
       }
@@ -343,19 +777,37 @@ export default function App() {
   };
 
   // Module 3 handlers
+  const handleCreateFirstVisit = async () => {
+    if (!activeProject || !studio) return;
+    const firstVisit = createInitialSiteVisit(
+      activeProject.id,
+      studio.principalArchitect,
+      activeProject.contractorName
+    );
+    await db.siteVisits.put(firstVisit);
+    if (firebaseUser?.emailVerified && isOnline) {
+      try {
+        await syncSiteVisitToCloud(firstVisit, activeProject.id, 0);
+      } catch {
+        // Local Dexie write succeeded
+      }
+    }
+    showToast('Kunjungan lapangan #1 dimulai.');
+  };
+
   const handleAddDefect = async (
     payload: Omit<
       DefectItem,
       'id' | 'projectId' | 'visitId' | 'code' | 'syncStatus' | 'updatedAt'
     >
   ) => {
-    if (!project || !activeVisit) return;
+    if (!activeProject || !activeVisit) return;
     const visitDefects = defects.filter((d) => d.visitId === activeVisit.id);
     const code = `DF-${String(activeVisit.visitNumber).padStart(2, '0')}.${visitDefects.length + 1}`;
     const record: DefectItem = {
       ...payload,
       id: `def-${Date.now()}`,
-      projectId: project.id,
+      projectId: activeProject.id,
       visitId: activeVisit.id,
       code,
       syncStatus: isOnline ? 'synced' : 'pending_sync',
@@ -364,7 +816,7 @@ export default function App() {
     await db.defects.put(record);
     if (firebaseUser?.emailVerified && isOnline) {
       try {
-        await syncSiteVisitToCloud(activeVisit, project.id, visitDefects.length + 1);
+        await syncSiteVisitToCloud(activeVisit, activeProject.id, visitDefects.length + 1);
       } catch {
         // Local Dexie write succeeded
       }
@@ -396,9 +848,9 @@ export default function App() {
       syncStatus: (isOnline ? 'synced' : 'pending_sync') as 'synced' | 'pending_sync',
     };
     await db.siteVisits.update(visit.id, nextVisit);
-    if (firebaseUser?.emailVerified && isOnline && project) {
+    if (firebaseUser?.emailVerified && isOnline && activeProject) {
       try {
-        await syncSiteVisitToCloud(nextVisit, project.id, defects.length);
+        await syncSiteVisitToCloud(nextVisit, activeProject.id, defects.length);
       } catch {
         // Local Dexie write succeeded
       }
@@ -406,8 +858,13 @@ export default function App() {
   };
 
   const handleResetDemo = async () => {
-    await resetDemoData();
-    showToast('Data proyek contoh dipulihkan.');
+    if (activeStudioScope === 'demo-studio') {
+      await resetDemoData();
+      selectProject(INITIAL_PROJECT.id);
+      showToast('Data proyek contoh dipulihkan.');
+    } else {
+      await handleLoadSampleProject();
+    }
   };
 
   const handleSignOut = async () => {
@@ -415,6 +872,7 @@ export default function App() {
       await signOut(auth);
     }
     setFirebaseUser(null);
+    setSyncedCloudUid(null);
     showToast('Anda telah keluar dari akun studio.');
   };
 
@@ -428,7 +886,7 @@ export default function App() {
     }
   };
 
-  if (!ready || !project || !studio || !activeVisit) {
+  if (!ready || !studio) {
     return (
       <div className="min-h-screen bg-[#F6F7F8] flex items-center justify-center p-6">
         <div className="text-center space-y-2">
@@ -448,21 +906,23 @@ export default function App() {
   }
 
   // Merge cloud snapshot metadata if a client authenticated via PIN from another studio
-  const effectiveProject = activePortalSnapshot
+  const baseProject = activeProject ?? null;
+  const effectiveProject: Project | null = activePortalSnapshot
     ? {
-        ...project,
+        ...(baseProject ?? INITIAL_PROJECT),
         code: activePortalSnapshot.projectCode,
         name: activePortalSnapshot.projectName,
-        clientName: activePortalSnapshot.clientName ?? project.clientName,
-        location: activePortalSnapshot.location ?? project.location,
-        landAreaM2: activePortalSnapshot.landAreaM2 ?? project.landAreaM2,
-        buildingAreaM2: activePortalSnapshot.buildingAreaM2 ?? project.buildingAreaM2,
-        floors: activePortalSnapshot.floors ?? project.floors,
-        heroImage: activePortalSnapshot.heroImage ?? project.heroImage,
-        architectSummary: activePortalSnapshot.architectSummary ?? project.architectSummary,
+        clientName: activePortalSnapshot.clientName ?? baseProject?.clientName ?? '',
+        location: activePortalSnapshot.location ?? baseProject?.location ?? '',
+        landAreaM2: activePortalSnapshot.landAreaM2 ?? baseProject?.landAreaM2 ?? 0,
+        buildingAreaM2: activePortalSnapshot.buildingAreaM2 ?? baseProject?.buildingAreaM2 ?? 0,
+        floors: activePortalSnapshot.floors ?? baseProject?.floors ?? 2,
+        heroImage: activePortalSnapshot.heroImage ?? baseProject?.heroImage ?? INITIAL_PROJECT.heroImage,
+        architectSummary:
+          activePortalSnapshot.architectSummary ?? baseProject?.architectSummary ?? '',
         activePhaseKey: activePortalSnapshot.activePhaseKey,
       }
-    : project;
+    : baseProject;
 
   const effectiveStudio = activePortalSnapshot
     ? {
@@ -481,7 +941,12 @@ export default function App() {
       <Layout
         activeModule={activeModule}
         onSelectModule={setActiveModule}
+        projects={studioProjects}
         project={effectiveProject}
+        onSelectProject={(id) => selectProject(id)}
+        onCreateProject={handleOpenCreateProject}
+        onEditProject={handleOpenEditProject}
+        onDeleteProject={(proj) => setDeletingProject(proj)}
         studio={effectiveStudio}
         clientViewMode={clientViewMode}
         onToggleClientView={() => {
@@ -505,54 +970,93 @@ export default function App() {
         onSignOut={handleSignOut}
         onResendVerification={handleResendVerification}
       >
-        {(clientViewMode || activeModule === 'portal') && (
-          <ClientPortalView
-            project={effectiveProject}
-            phases={phases}
-            revisions={revisions}
-            clientViewMode={clientViewMode}
-            onApprovePhase={handleApprovePhase}
-            onAddRevision={handleAddRevision}
-            onToggleRevisionResolved={handleToggleRevisionResolved}
+        {!clientViewMode && !effectiveProject ? (
+          <ProjectEmptyState
+            studioName={effectiveStudio.name}
+            onCreateFirstProject={handleOpenCreateProject}
+            onLoadSampleProject={handleLoadSampleProject}
           />
-        )}
+        ) : (
+          <>
+            {effectiveProject && (clientViewMode || activeModule === 'portal') && (
+              <ClientPortalView
+                key={effectiveProject.id}
+                project={effectiveProject}
+                phases={phases}
+                revisions={revisions}
+                clientViewMode={clientViewMode}
+                onApprovePhase={handleApprovePhase}
+                onAddRevision={handleAddRevision}
+                onToggleRevisionResolved={handleToggleRevisionResolved}
+              />
+            )}
 
-        {!clientViewMode && activeModule === 'rab' && (
-          <RabBillingView
-            project={effectiveProject}
-            rabItems={rabItems}
-            milestones={milestones}
-            clientViewMode={clientViewMode}
-            onAddRabItem={handleAddRabItem}
-            onUpdateRabItem={handleUpdateRabItem}
-            onDeleteRabItem={handleDeleteRabItem}
-            onUpdateMilestoneStatus={handleUpdateMilestoneStatus}
-            onPrintRab={() => setPrintDoc({ kind: 'rab' })}
-            onPrintInvoice={(milestone) => setPrintDoc({ kind: 'invoice', milestone })}
-          />
-        )}
+            {!clientViewMode && activeModule === 'rab' && effectiveProject && (
+              <RabBillingView
+                key={effectiveProject.id}
+                project={effectiveProject}
+                rabItems={rabItems}
+                milestones={milestones}
+                clientViewMode={clientViewMode}
+                onAddRabItem={handleAddRabItem}
+                onUpdateRabItem={handleUpdateRabItem}
+                onDeleteRabItem={handleDeleteRabItem}
+                onUpdateMilestoneStatus={handleUpdateMilestoneStatus}
+                onLoadRabTemplate={handleLoadRabTemplate}
+                onLoadTerminTemplate={handleLoadTerminTemplate}
+                onPrintRab={() => setPrintDoc({ kind: 'rab' })}
+                onPrintInvoice={(milestone) => setPrintDoc({ kind: 'invoice', milestone })}
+              />
+            )}
 
-        {!clientViewMode && activeModule === 'sitevisit' && (
-          <SiteVisitView
-            project={effectiveProject}
-            visit={activeVisit}
-            defects={defects}
-            clientViewMode={clientViewMode}
-            isOnline={isOnline}
-            onAddDefect={handleAddDefect}
-            onUpdateDefectStatus={handleUpdateDefectStatus}
-            onDeleteDefect={handleDeleteDefect}
-            onUpdateVisit={handleUpdateVisit}
-            onPrintReport={(visit, list) =>
-              setPrintDoc({ kind: 'site_visit', visit, defects: list })
-            }
-          />
+            {!clientViewMode && activeModule === 'sitevisit' && effectiveProject && (
+              <SiteVisitView
+                key={effectiveProject.id}
+                project={effectiveProject}
+                visit={activeVisit}
+                defects={defects}
+                clientViewMode={clientViewMode}
+                isOnline={isOnline}
+                onCreateFirstVisit={handleCreateFirstVisit}
+                onAddDefect={handleAddDefect}
+                onUpdateDefectStatus={handleUpdateDefectStatus}
+                onDeleteDefect={handleDeleteDefect}
+                onUpdateVisit={handleUpdateVisit}
+                onPrintReport={(visit, list) =>
+                  setPrintDoc({ kind: 'site_visit', visit, defects: list })
+                }
+              />
+            )}
+          </>
         )}
       </Layout>
 
+      <ProjectModal
+        isOpen={projectModalMode !== null}
+        mode={projectModalMode ?? 'create'}
+        initialProject={editingProject}
+        existingCodes={existingProjectCodes}
+        onClose={() => {
+          setProjectModalMode(null);
+          setEditingProject(null);
+        }}
+        onSubmit={projectModalMode === 'edit' ? handleEditProject : handleCreateProject}
+        onRequestDelete={(proj) => {
+          setProjectModalMode(null);
+          setEditingProject(null);
+          setDeletingProject(proj);
+        }}
+      />
+
+      <ConfirmDeleteProjectModal
+        project={deletingProject}
+        onCancel={() => setDeletingProject(null)}
+        onConfirm={handleConfirmDeleteProject}
+      />
+
       {showAuthModal && (
         <AuthGateView
-          demoProject={project}
+          demoProject={activeProject ?? allProjects[0] ?? INITIAL_PROJECT}
           onAuthenticatedConsultant={() => {
             setShowAuthModal(false);
             setClientViewMode(false);
@@ -576,13 +1080,15 @@ export default function App() {
         />
       )}
 
-      <PrintReportModal
-        doc={printDoc}
-        project={effectiveProject}
-        studio={effectiveStudio}
-        rabItems={rabItems}
-        onClose={() => setPrintDoc(null)}
-      />
+      {effectiveProject && (
+        <PrintReportModal
+          doc={printDoc}
+          project={effectiveProject}
+          studio={effectiveStudio}
+          rabItems={rabItems}
+          onClose={() => setPrintDoc(null)}
+        />
+      )}
 
       {toast && (
         <div

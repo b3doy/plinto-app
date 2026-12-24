@@ -417,3 +417,81 @@ export async function loadStudioProjectCount(): Promise<number> {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+export async function deleteProjectFromCloud(
+  localProjectId: string,
+  portalKey?: string
+): Promise<void> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return;
+  const studioId = auth.currentUser.uid;
+  const docId = `${studioId}_${localProjectId}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `projects/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'projects', docId));
+    if (portalKey) {
+      await deleteDoc(doc(db, 'client_portals', portalKey));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteTerminFromCloud(terminId: string): Promise<void> {
+  if (!db || !auth?.currentUser || !auth.currentUser.emailVerified) return;
+  const studioId = auth.currentUser.uid;
+  const docId = `${studioId}_${terminId}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `termins/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'termins', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchStudioProjectsFromCloud(): Promise<Project[]> {
+  if (!db || !auth?.currentUser) return [];
+  const studioId = auth.currentUser.uid;
+  const path = 'projects';
+  try {
+    const q = query(
+      collection(db, path),
+      where('studioId', '==', studioId),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const list: Project[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data();
+      list.push({
+        id: docSnap.id.startsWith(`${studioId}_`)
+          ? docSnap.id.slice(studioId.length + 1)
+          : docSnap.id,
+        studioId,
+        code: String(data.code ?? 'PLT-2026-001'),
+        accessPin: String(data.accessPin ?? '482910'),
+        name: String(data.name ?? 'Proyek Tanpa Nama'),
+        clientName: String(data.clientName ?? ''),
+        clientPhone: String(data.clientPhone ?? ''),
+        clientEmail: String(data.clientEmail ?? ''),
+        location: String(data.location ?? ''),
+        landAreaM2: Number(data.landAreaM2 ?? 0),
+        buildingAreaM2: Number(data.buildingAreaM2 ?? 0),
+        floors: Number(data.floors ?? 1),
+        designFeeTotal: Number(data.designFeeTotal ?? 0),
+        constructionBudgetEstimate: Number(data.constructionBudgetEstimate ?? 0),
+        startDate: String(data.startDate ?? ''),
+        targetCompletionDate: String(data.targetCompletionDate ?? ''),
+        heroImage: String(data.heroImage ?? '/src/assets/images/hero_rumah_menteng_1798000407406.jpg'),
+        contractorName: String(data.contractorName ?? ''),
+        mandorName: String(data.mandorName ?? ''),
+        activePhaseKey: (data.activePhaseKey as PhaseKey) ?? 'concept',
+        shareToken: String(data.shareToken ?? docSnap.id),
+        architectSummary: String(data.architectSummary ?? ''),
+        updatedAt: new Date().toISOString(),
+      });
+    });
+    return list;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}

@@ -21,10 +21,11 @@ import { compressImageClientSide } from '../utils/imageCompression';
 
 interface SiteVisitViewProps {
   project: Project;
-  visit: SiteVisit;
+  visit: SiteVisit | null;
   defects: DefectItem[];
   clientViewMode: boolean;
   isOnline: boolean;
+  onCreateFirstVisit?: () => Promise<void>;
   onAddDefect: (payload: Omit<DefectItem, 'id' | 'projectId' | 'visitId' | 'code' | 'syncStatus' | 'updatedAt'>) => Promise<void>;
   onUpdateDefectStatus: (defect: DefectItem, status: DefectStatus) => Promise<void>;
   onDeleteDefect: (id: string) => Promise<void>;
@@ -44,6 +45,7 @@ export const SiteVisitView: React.FC<SiteVisitViewProps> = ({
   defects,
   clientViewMode,
   isOnline,
+  onCreateFirstVisit,
   onAddDefect,
   onUpdateDefectStatus,
   onDeleteDefect,
@@ -113,7 +115,7 @@ export const SiteVisitView: React.FC<SiteVisitViewProps> = ({
 
   const handleSubmitDefect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !locationArea.trim()) return;
+    if (!visit || !title.trim() || !locationArea.trim()) return;
     setIsSubmitting(true);
     try {
       await onAddDefect({
@@ -142,6 +144,7 @@ export const SiteVisitView: React.FC<SiteVisitViewProps> = ({
   };
 
   const handleCopyWhatsAppSummary = async () => {
+    if (!visit) return;
     const lines = [
       `*LAPORAN SITE VISIT #${visit.visitNumber} — ${project.name.toUpperCase()}*`,
       `Tanggal: ${formatDateID(visit.visitDate)} | Progres Fisik: ${visit.constructionProgressPct}%`,
@@ -163,6 +166,43 @@ export const SiteVisitView: React.FC<SiteVisitViewProps> = ({
     setCopiedWA(true);
     setTimeout(() => setCopiedWA(false), 2600);
   };
+
+  if (!visit) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <p className="text-xs text-[#5A626A]">
+            Modul 03 · Inspeksi & Laporan Site Visit
+            {!isOnline ? ' · Offline Lokal' : ''}
+          </p>
+          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-[#14171A]">
+            Site Visit &amp; Defect List
+          </h1>
+          <p className="mt-1 text-sm text-[#5A626A]">{project.name}</p>
+        </div>
+
+        <div className="rounded-xl border border-[#E3E6E9] bg-white px-6 py-14 text-center">
+          <Camera className="w-9 h-9 text-[#8A929A] mx-auto" />
+          <h2 className="mt-4 text-base font-semibold text-[#14171A]">
+            Belum ada laporan kunjungan lapangan
+          </h2>
+          <p className="mt-1.5 text-xs text-[#5A626A] max-w-md mx-auto">
+            Mulai kunjungan lapangan pertama untuk mencatat progres fisik, mengambil foto temuan terkompresi, dan mengekspor laporan PDF.
+          </p>
+          {!clientViewMode && onCreateFirstVisit && (
+            <button
+              type="button"
+              onClick={onCreateFirstVisit}
+              className="mt-5 inline-flex items-center gap-2 min-h-[42px] rounded-lg bg-[#1B4332] px-5 text-sm font-medium text-white hover:bg-[#143225] transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Mulai Kunjungan #1</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8">
@@ -288,11 +328,23 @@ export const SiteVisitView: React.FC<SiteVisitViewProps> = ({
         <div className="rounded-xl border border-[#E3E6E9] bg-white px-6 py-12 text-center">
           <ImageIcon className="w-8 h-8 text-[#8A929A] mx-auto" />
           <p className="mt-3 text-sm font-medium text-[#14171A]">
-            Tidak ada temuan pada filter ini
+            {defects.length === 0
+              ? 'Belum ada temuan lapangan tercatat'
+              : 'Tidak ada temuan pada filter ini'}
           </p>
           <p className="mt-1 text-xs text-[#5A626A]">
             Ambil foto langsung dari kamera HP—gambar otomatis dikompres ke ~200 KB dan tersimpan offline.
           </p>
+          {!clientViewMode && (
+            <button
+              type="button"
+              onClick={() => setShowAddForm(true)}
+              className="mt-4 inline-flex items-center gap-1.5 min-h-[40px] rounded-lg bg-[#1B4332] px-4 text-xs font-medium text-white hover:bg-[#143225] transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Catat Temuan Pertama</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
